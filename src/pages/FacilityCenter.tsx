@@ -13,6 +13,7 @@ import {
   TrendingUp,
   Sparkles,
   Hammer,
+  XCircle,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
@@ -131,6 +132,7 @@ const FACILITY_CONFIG = {
 function FacilityCard({ facility }: { facility: Facility }) {
   const upgradeFacility = useGameStore((s) => s.upgradeFacility);
   const approveFacilityUpgrade = useGameStore((s) => s.approveFacilityUpgrade);
+  const rejectFacilityUpgrade = useGameStore((s) => s.rejectFacilityUpgrade);
   const cfg = FACILITY_CONFIG[facility.type];
 
   const baseCost = facility.type === 'stadium' ? 500 : facility.type === 'trainingGround' ? 200 : 150;
@@ -230,13 +232,27 @@ function FacilityCard({ facility }: { facility: Facility }) {
             <span>{facility.constructionProgress}%</span>
           </div>
           {needsApproval && (
-            <button
-              onClick={() => approveFacilityUpgrade(facility.id)}
-              className="w-full py-2.5 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 text-white font-semibold hover:opacity-90 transition-opacity flex items-center justify-center gap-2"
-            >
-              <CheckCircle2 size={16} />
-              董事会审批通过
-            </button>
+            <div className="space-y-2">
+              <div className="text-xs text-orange-300/80 text-center bg-orange-500/10 rounded-lg py-2 px-3 border border-orange-500/20">
+                涉及大额资金支出，需董事会投票通过后启动
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  onClick={() => rejectFacilityUpgrade(facility.id)}
+                  className="py-2 rounded-xl bg-red-500/20 text-red-400 hover:bg-red-500/30 font-semibold transition-colors flex items-center justify-center gap-1.5"
+                >
+                  <XCircle size={15} />
+                  否决
+                </button>
+                <button
+                  onClick={() => approveFacilityUpgrade(facility.id)}
+                  className="py-2 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 text-white font-semibold hover:opacity-90 transition-opacity flex items-center justify-center gap-1.5"
+                >
+                  <CheckCircle2 size={15} />
+                  通过
+                </button>
+              </div>
+            </div>
           )}
         </div>
       ) : (

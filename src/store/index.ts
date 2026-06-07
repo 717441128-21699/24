@@ -23,6 +23,10 @@ import {
   completeTransfer as doCompleteTransfer,
   calcPlayerValue,
 } from '@/engine/transferEngine';
+import {
+  generateMissingFixtures,
+  simulateEntireRound as doSimulateEntireRound,
+} from '@/engine/leagueEngine';
 import { generateId } from '@/utils/helpers';
 
 interface GameActions {
@@ -33,7 +37,8 @@ interface GameActions {
   buyPlayer: (listingId: string, amount: number) => { success: boolean; message: string };
   updateClubInfo: (updates: Partial<Club>) => void;
   upgradeFacility: (facilityId: string) => { success: boolean; message: string };
-  approveFacilityUpgrade: (facilityId: string) => void;
+  approveFacilityUpgrade: (facilityId: string) => { success: boolean; message: string };
+  rejectFacilityUpgrade: (facilityId: string) => { success: boolean; message: string };
   trainPlayer: (playerId: string, focusSkill: keyof Player['skills']) => { success: boolean; message: string };
   addNotification: (n: Omit<Notification, 'id' | 'timestamp' | 'read'>) => void;
   markNotificationRead: (id: string) => void;
@@ -44,6 +49,8 @@ interface GameActions {
   getClubStaff: (clubId: string) => { id: string; name: string; role: string; ability: number }[];
   getClubMatches: (clubId: string) => Match[];
   advanceWeek: () => void;
+  generateNextRoundFixtures: (leagueId: string) => Match[];
+  simulateEntireRound: (leagueId: string) => { completed: number };
 }
 
 const initialState: GameState = generateMockData();
@@ -170,7 +177,8 @@ export const useGameStore = create<GameState & GameActions>()(
         player.clubId,
         state.players,
         state.globalPlayerPrices,
-        state.transferStormMultiplier
+        state.transferStormMultiplier,
+        state.transferHistory
       );
       set((s) => {
         s.transferListings[listing.id] = listing;
@@ -202,16 +210,37 @@ export const useGameStore = create<GameState & GameActions>()(
 
       if (!result.success) return { success: false, message: '转会失败' };
 
+      let stormShocksMsg = '';
       set((s) => {
         s.players = result.updatedPlayers;
         s.clubs = result.updatedClubs;
         delete s.transferListings[listingId];
         if (result.history) {
           s.transferHistory.unshift(result.history);
+          s.globalPlayerPrices.unshift({
+            position: state.players[listing.playerId]?.position || 'ST',
+            age: state.players[listing.playerId]?.age || 25,
+            avgPrice: result.history.price,
+            date: Date.now(),
+          });
+          if (s.globalPlayerPrices.length > 200) {
+            s.globalPlayerPrices = s.globalPlayerPrices.slice(0, 200);
+          }
         }
         if (result.triggeredStorm) {
           s.transferStormActive = true;
           s.transferStormMultiplier = 1 + (Math.random() * 0.3 - 0.15);
+          if (result.stormClubFundShocks) {
+            const shocks = Object.entries(result.stormClubFundShocks)
+              .filter(([_, pct]) => Math.abs(pct) > 0.03)
+              .slice(0, 3);
+            if (shocks.length > 0) {
+              const clubNames = shocks
+                .map(([cid, pct]) => `${s.clubs[cid]?.name || cid.slice(0, 4)}${pct >= 0 ? '+' : ''}${(pct * 100).toFixed(1)}%`)
+                .join('、');
+              stormShocksMsg = ` 受影响俱乐部：${clubNames}`;
+            }
+          }
         }
       });
 
@@ -225,8 +254,8 @@ export const useGameStore = create<GameState & GameActions>()(
       if (result.triggeredStorm) {
         get().addNotification({
           type: 'storm',
-          title: '转会风暴',
-          message: '巨额转会触发市场动荡！全球球员身价波动中...',
+          title: '⚡ 转会风暴！',
+          message: `${playerName} 天价转会震撼市场！全球球员身价与俱乐部资金剧烈波动...${stormShocksMsg}`,
         });
       }
 
@@ -249,7 +278,33 @@ export const useGameStore = create<GameState & GameActions>()(
       const baseCost = facility.type === 'stadium' ? 500 : facility.type === 'trainingGround' ? 200 : 150;
       const cost = Math.floor(baseCost * Math.pow(1.6, facility.level));
       const club = state.clubs[state.currentClubId];
-      if (!club || club.funds < cost) return { success: false, message: '资金不足，需董事会审批' };
+      if (!club) return { success: false, message: '俱乐部不存在' };
+
+      const threshold = club.funds * 0.3;
+      const needsBoardApproval = cost > threshold || facility.level >= 7;
+
+      if (needsBoardApproval && club.boardSatisfaction < 40) {
+        return { success: false, message: '董事会满意度过低，无法申请升级' };
+      }
+
+      if (needsBoardApproval) {
+        set((s) => {
+          s.facilities[facilityId].upgradeQueue = {
+            targetLevel: facility.level + 1,
+            cost,
+            boardApproved: false,
+            daysRemaining: facility.level + 1,
+          };
+        });
+        get().addNotification({
+          type: 'board',
+          title: '升级申请已提交',
+          message: `${facility.name} 升级至 ${facility.level + 1} 级（需 ${cost} 万欧元），等待董事会审批...`,
+        });
+        return { success: true, message: '申请已提交，等待董事会审批' };
+      }
+
+      if (club.funds < cost) return { success: false, message: '资金不足' };
 
       set((s) => {
         s.facilities[facilityId].upgradeQueue = {
@@ -269,12 +324,57 @@ export const useGameStore = create<GameState & GameActions>()(
     },
 
     approveFacilityUpgrade: (facilityId) => {
+      const state = get();
+      const facility = state.facilities[facilityId];
+      if (!facility || !facility.upgradeQueue) {
+        return { success: false, message: '没有待审批的升级申请' };
+      }
+      if (facility.upgradeQueue.boardApproved) {
+        return { success: false, message: '已经审批通过' };
+      }
+      const cost = facility.upgradeQueue.cost;
+      const club = state.clubs[state.currentClubId];
+      if (!club || club.funds < cost) {
+        return { success: false, message: '资金不足，无法执行升级' };
+      }
       set((s) => {
         const f = s.facilities[facilityId];
-        if (f?.upgradeQueue && !f.upgradeQueue.boardApproved) {
+        if (f.upgradeQueue) {
           f.upgradeQueue.boardApproved = true;
         }
+        s.clubs[s.currentClubId].funds -= cost;
+        s.clubs[s.currentClubId].boardSatisfaction = Math.min(
+          100,
+          s.clubs[s.currentClubId].boardSatisfaction + 2
+        );
       });
+      get().addNotification({
+        type: 'board',
+        title: '董事会通过',
+        message: `${facility.name} 升级申请已通过，已拨款 ${cost} 万欧元`,
+      });
+      return { success: true, message: '审批通过' };
+    },
+
+    rejectFacilityUpgrade: (facilityId) => {
+      const state = get();
+      const facility = state.facilities[facilityId];
+      if (!facility || !facility.upgradeQueue) {
+        return { success: false, message: '没有待审批的升级申请' };
+      }
+      set((s) => {
+        delete s.facilities[facilityId].upgradeQueue;
+        s.clubs[s.currentClubId].boardSatisfaction = Math.max(
+          0,
+          s.clubs[s.currentClubId].boardSatisfaction - 5
+        );
+      });
+      get().addNotification({
+        type: 'board',
+        title: '董事会否决',
+        message: `${facility.name} 升级申请被董事会否决`,
+      });
+      return { success: true, message: '申请已驳回' };
     },
 
     trainPlayer: (playerId, focusSkill) => {
@@ -421,14 +521,69 @@ export const useGameStore = create<GameState & GameActions>()(
     },
 
     advanceWeek: () => {
-      set((s) => {
-        s.currentWeek += 1;
-        const leaguesList = Object.values(s.leagues) as GameState['leagues'][string][];
-        for (const league of leaguesList) {
-          if (league.currentRound < league.totalRounds) {
+      const state = get();
+      const leagues = Object.values(state.leagues) as GameState['leagues'][string][];
+      for (const league of leagues) {
+        if (league.currentRound < league.totalRounds) {
+          const newFixtures = generateMissingFixtures(league, state.clubs, state.matches);
+          set((s) => {
+            for (const m of newFixtures) {
+              s.matches[m.id] = m;
+            }
+          });
+          const state2 = get();
+          const result = doSimulateEntireRound(
+            league.id,
+            league.currentRound + 1,
+            state2.matches,
+            state2.players,
+            state2.clubs,
+            state2.staff
+          );
+          set((s) => {
+            s.players = result.updatedPlayers;
+            for (const m of result.matches) {
+              s.matches[m.id] = m;
+            }
             league.currentRound += 1;
+            for (const delta of result.standingsDelta) {
+              const st = league.standings.find((x) => x.clubId === delta.clubId);
+              if (st) {
+                st.played += 1;
+                st.won += delta.won;
+                st.drawn += delta.drawn;
+                st.lost += delta.lost;
+                st.goalsFor += delta.gf;
+                st.goalsAgainst += delta.ga;
+                st.points += delta.points;
+                st.form = [...st.form.slice(-4), delta.form];
+              }
+            }
+            league.standings.sort((a, b) => {
+              if (b.points !== a.points) return b.points - a.points;
+              const gdA = a.goalsFor - a.goalsAgainst;
+              const gdB = b.goalsFor - b.goalsAgainst;
+              if (gdB !== gdA) return gdB - gdA;
+              return b.goalsFor - a.goalsFor;
+            });
+          });
+          if (result.completed > 0) {
+            for (const m of result.matches) {
+              const h = state2.clubs[m.homeClubId];
+              const a = state2.clubs[m.awayClubId];
+              if (h && a) {
+                get().addNotification({
+                  type: 'match',
+                  title: `第${m.round}轮战报`,
+                  message: `${h.name} ${m.homeScore} - ${m.awayScore} ${a.name}`,
+                });
+              }
+            }
           }
         }
+      }
+      set((s) => {
+        s.currentWeek += 1;
         const facilitiesList = Object.values(s.facilities) as GameState['facilities'][string][];
         for (const f of facilitiesList) {
           if (f.upgradeQueue?.boardApproved && f.upgradeQueue.daysRemaining > 0) {
@@ -449,9 +604,67 @@ export const useGameStore = create<GameState & GameActions>()(
         }
         if (s.transferStormActive) {
           s.transferStormMultiplier = 1 + (Math.random() * 0.2 - 0.1);
+          if (Math.random() < 0.35) {
+            s.transferStormActive = false;
+            s.transferStormMultiplier = 1;
+          }
         }
       });
       get().generateWeeklyReport();
+    },
+
+    generateNextRoundFixtures: (leagueId) => {
+      const state = get();
+      const league = state.leagues[leagueId];
+      if (!league) return [];
+      const fixtures = generateMissingFixtures(league, state.clubs, state.matches);
+      set((s) => {
+        for (const m of fixtures) {
+          s.matches[m.id] = m;
+        }
+      });
+      return fixtures;
+    },
+
+    simulateEntireRound: (leagueId) => {
+      const state = get();
+      const league = state.leagues[leagueId];
+      if (!league) return { completed: 0 };
+      const result = doSimulateEntireRound(
+        leagueId,
+        league.currentRound,
+        state.matches,
+        state.players,
+        state.clubs,
+        state.staff
+      );
+      set((s) => {
+        s.players = result.updatedPlayers;
+        for (const m of result.matches) {
+          s.matches[m.id] = m;
+        }
+        for (const delta of result.standingsDelta) {
+          const st = league.standings.find((x) => x.clubId === delta.clubId);
+          if (st) {
+            st.played += 1;
+            st.won += delta.won;
+            st.drawn += delta.drawn;
+            st.lost += delta.lost;
+            st.goalsFor += delta.gf;
+            st.goalsAgainst += delta.ga;
+            st.points += delta.points;
+            st.form = [...st.form.slice(-4), delta.form];
+          }
+        }
+        league.standings.sort((a, b) => {
+          if (b.points !== a.points) return b.points - a.points;
+          const gdA = a.goalsFor - a.goalsAgainst;
+          const gdB = b.goalsFor - b.goalsAgainst;
+          if (gdB !== gdA) return gdB - gdA;
+          return b.goalsFor - a.goalsFor;
+        });
+      });
+      return { completed: result.completed };
     },
   }))
 );

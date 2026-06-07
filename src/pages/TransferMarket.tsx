@@ -292,6 +292,9 @@ export default function TransferMarket() {
                           {formatCurrency(selectedListing.suggestedPriceMin)} - {formatCurrency(selectedListing.suggestedPriceMax)}
                         </span>
                       </div>
+                      <div className="text-xs text-slate-500">
+                        基于近7天 {getPositionLabel(selectedPlayer.position)} · {selectedPlayer.age - 2}-{selectedPlayer.age + 2}岁成交数据
+                      </div>
                       <div className="relative h-2 bg-card-border rounded-full overflow-hidden">
                         <div
                           className="absolute h-full bg-gradient-to-r from-green-600 to-green-400 rounded-full"

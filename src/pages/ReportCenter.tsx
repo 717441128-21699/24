@@ -393,16 +393,26 @@ export default function ReportCenter() {
   const exportPDF = async () => {
     if (!reportRef.current) return;
     try {
-      const { default: jsPDF } = await import('jspdf');
-      const { default: html2canvas } = await import('html2canvas');
-      const canvas = await html2canvas(reportRef.current, { scale: 2, backgroundColor: '#0D1117' });
+      const jsPDFMod = await import('jspdf');
+      const html2canvas = (await import('html2canvas')).default as unknown as (
+        element: HTMLElement,
+        options?: { scale?: number; backgroundColor?: string; useCORS?: boolean; logging?: boolean }
+      ) => Promise<HTMLCanvasElement>;
+      const jsPDF = jsPDFMod.default || jsPDFMod.jsPDF;
+      const canvas = await html2canvas(reportRef.current, {
+        scale: 2,
+        backgroundColor: '#0D1117',
+        useCORS: true,
+        logging: false,
+      });
       const imgData = canvas.toDataURL('image/png');
       const pdf = new jsPDF('l', 'mm', 'a4');
       const pdfWidth = pdf.internal.pageSize.getWidth();
       const pdfHeight = (canvas.height * pdfWidth) / canvas.width;
       pdf.addImage(imgData, 'PNG', 0, 0, pdfWidth, pdfHeight);
-      pdf.save(`report-week-${currentReport.week}.pdf`);
-    } catch {
+      pdf.save(`俱乐部周报-第${currentReport.week}周.pdf`);
+    } catch (err) {
+      console.warn('PDF导出失败，降级为打印模式:', err);
       window.print();
     }
   };

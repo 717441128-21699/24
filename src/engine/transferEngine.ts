@@ -47,30 +47,49 @@ export function calcPlayerValue(
 export function getSuggestedPriceRange(
   player: Player,
   globalPrices: Array<{ position: Position; age: number; avgPrice: number; date: number }>,
-  stormMultiplier: number
-): { min: number; max: number; avg: number } {
+  stormMultiplier: number,
+  transferHistory: Array<{ playerId?: string; price: number; timestamp: number }> = [],
+  allPlayers?: Record<string, Player>
+): { min: number; max: number; avg: number; sampleCount: number } {
   const now = Date.now();
   const sevenDaysAgo = now - 7 * 24 * 60 * 60 * 1000;
 
-  const relevant = globalPrices.filter(
+  const historyPrices: number[] = [];
+  if (transferHistory.length > 0 && allPlayers) {
+    for (const h of transferHistory) {
+      if (h.timestamp < sevenDaysAgo) continue;
+      const hp = allPlayers[h.playerId || ''];
+      if (hp && hp.position === player.position && Math.abs(hp.age - player.age) <= 2) {
+        historyPrices.push(h.price);
+      }
+    }
+  }
+
+  const relevantGlobal = globalPrices.filter(
     (p) =>
       p.position === player.position &&
       Math.abs(p.age - player.age) <= 2 &&
       p.date >= sevenDaysAgo
   );
 
+  const allPrices = [
+    ...historyPrices,
+    ...relevantGlobal.map((p) => p.avgPrice),
+  ];
+
   let avgPrice: number;
-  if (relevant.length > 0) {
-    const sum = relevant.reduce((acc, p) => acc + p.avgPrice, 0);
-    avgPrice = sum / relevant.length;
+  let sampleCount = allPrices.length;
+  if (allPrices.length > 0) {
+    avgPrice = allPrices.reduce((a, b) => a + b, 0) / allPrices.length;
   } else {
     avgPrice = calcPlayerValue(player, globalPrices, stormMultiplier);
+    sampleCount = 1;
   }
 
   const min = Math.floor(avgPrice * 0.85);
   const max = Math.floor(avgPrice * 1.15);
 
-  return { min, max, avg: Math.floor(avgPrice) };
+  return { min, max, avg: Math.floor(avgPrice), sampleCount };
 }
 
 export function listPlayerForTransfer(
@@ -79,10 +98,11 @@ export function listPlayerForTransfer(
   sellerClubId: string,
   players: Record<string, Player>,
   globalPrices: any[],
-  stormMultiplier: number
+  stormMultiplier: number,
+  transferHistory: any[] = []
 ): TransferListing {
   const player = players[playerId];
-  const range = getSuggestedPriceRange(player, globalPrices, stormMultiplier);
+  const range = getSuggestedPriceRange(player, globalPrices, stormMultiplier, transferHistory, players);
 
   return {
     id: generateId(),
@@ -109,6 +129,7 @@ export function completeTransfer(
   updatedClubs: Record<string, Club>;
   history?: TransferHistory;
   triggeredStorm?: boolean;
+  stormClubFundShocks?: Record<string, number>;
 } {
   const player = players[listing.playerId];
   const sellerClub = clubs[listing.sellerClubId];
@@ -161,6 +182,21 @@ export function completeTransfer(
     },
   };
 
+  let stormClubFundShocks: Record<string, number> | undefined;
+  if (triggeredStorm) {
+    stormClubFundShocks = {};
+    for (const cid of Object.keys(clubs)) {
+      if (cid === listing.sellerClubId || cid === bidderClubId) continue;
+      const pct = (Math.random() * 0.2 - 0.05);
+      stormClubFundShocks[cid] = pct;
+      const delta = Math.floor(updatedClubs[cid].funds * pct);
+      updatedClubs[cid] = {
+        ...updatedClubs[cid],
+        funds: Math.max(0, updatedClubs[cid].funds + delta),
+      };
+    }
+  }
+
   const history: TransferHistory = {
     id: generateId(),
     playerId: player.id,
@@ -179,5 +215,6 @@ export function completeTransfer(
     updatedClubs,
     history,
     triggeredStorm,
+    stormClubFundShocks,
   };
 }
