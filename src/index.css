@@ -1,0 +1,92 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: dark;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html, body, #root {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  font-family: 'IBM Plex Sans', system-ui, sans-serif;
+  background: #0D1117;
+  color: #e6edf3;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+.font-display {
+  font-family: 'Chakra Petch', sans-serif;
+  letter-spacing: 0.02em;
+}
+
+/* 自定义滚动条 */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: #0D1117;
+}
+::-webkit-scrollbar-thumb {
+  background: #2a313c;
+  border-radius: 4px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #3a414c;
+}
+
+/* 玻璃拟态卡片 */
+.glass-card {
+  background: linear-gradient(135deg, rgba(22, 27, 34, 0.95) 0%, rgba(13, 17, 23, 0.9) 100%);
+  border: 1px solid rgba(212, 160, 23, 0.1);
+  backdrop-filter: blur(10px);
+  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.4);
+}
+
+/* 数据发光数字 */
+.glow-number {
+  text-shadow: 0 0 10px currentColor, 0 0 20px currentColor;
+}
+
+/* 条纹球场背景 */
+.pitch-stripes {
+  background: repeating-linear-gradient(
+    90deg,
+    #0A3D1C 0px,
+    #0A3D1C 40px,
+    #083518 40px,
+    #083518 80px
+  );
+}
+
+/* 3D卡片倾斜效果 */
+.card-3d {
+  transition: transform 0.3s ease, box-shadow 0.3s ease;
+  transform-style: preserve-3d;
+}
+.card-3d:hover {
+  transform: translateY(-4px) rotateX(2deg);
+  box-shadow: 0 12px 32px rgba(212, 160, 23, 0.2);
+}
+
+/* 进球闪光 */
+@keyframes goalFlash {
+  0% { background: rgba(212, 160, 23, 0); }
+  30% { background: rgba(212, 160, 23, 0.3); }
+  100% { background: rgba(212, 160, 23, 0); }
+}
+.goal-flash {
+  animation: goalFlash 0.8s ease-out;
+}
+
+/* 数字滚动动画容器 */
+.ticker-value {
+  font-variant-numeric: tabular-nums;
+}
